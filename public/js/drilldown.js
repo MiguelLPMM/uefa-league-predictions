@@ -5,15 +5,25 @@
 // since this is someone else's read-only picks.
 
 import { createAvatar } from './avatar.js';
+import { pushOverlay, popOverlay } from './overlayHistory.js';
+
+// Set by setupDrilldownModal - also run when Back closes the modal.
+let onCloseCallback = null;
+
+function hideAndCleanUp() {
+    closeDrilldown();
+    if (onCloseCallback) onCloseCallback();
+}
 
 // onClose runs after the modal hides (the leaderboard uses it to tear down the
 // drill-down's history chart).
 export function setupDrilldownModal(onClose) {
     const overlay = document.getElementById('drilldown-overlay');
     const closeButton = document.getElementById('drilldown-close');
+    onCloseCallback = onClose || null;
     const close = () => {
-        closeDrilldown();
-        if (onClose) onClose();
+        hideAndCleanUp();
+        popOverlay();
     };
     if (overlay) overlay.addEventListener('click', close);
     if (closeButton) closeButton.addEventListener('click', close);
@@ -49,8 +59,11 @@ export function openDrilldown(user, matchesCache, predictionsByMatchId, predicte
         renderMatches(matchesCache, predictionsByMatchId, colors);
     }
 
+    const wasOpen = !document.getElementById('drilldown-modal').hidden;
     document.getElementById('drilldown-overlay').hidden = false;
     document.getElementById('drilldown-modal').hidden = false;
+    // Back closes the modal rather than leaving the page.
+    if (!wasOpen) pushOverlay(hideAndCleanUp);
 }
 
 function renderHeader(user) {

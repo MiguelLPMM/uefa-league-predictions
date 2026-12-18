@@ -1,5 +1,5 @@
 // sw.js
-const CACHE_VERSION = 'v11';
+const CACHE_VERSION = 'v12';
 const SHELL_CACHE = `uefa-predictions-shell-${CACHE_VERSION}`;
 const API_CACHE = `uefa-predictions-api-${CACHE_VERSION}`;
 
@@ -22,6 +22,7 @@ const SHELL_ASSETS = [
     '/js/notify.js',
     '/js/scoring.js',
     '/js/drilldown.js',
+    '/js/overlayHistory.js',
     '/js/guestClaimPrompt.js',
     '/js/avatar.js',
     '/js/historyChart.js',

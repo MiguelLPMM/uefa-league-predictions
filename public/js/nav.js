@@ -8,6 +8,7 @@ import { linkWithComp, syncUrlToSelectedComp } from './compSelector.js';
 import { showNotification, resumeQueuedNotification } from './notify.js';
 import { maybeShowGuestClaimPrompt } from './guestClaimPrompt.js';
 import { createBlankAvatar } from './avatar.js';
+import { pushOverlay, popOverlay, isOverlayEntryActive } from './overlayHistory.js';
 
 // Tracks the previously-seen user id so a toast only fires on an actual
 // sign-in/out transition, not on every page load's initial auth check
@@ -122,9 +123,17 @@ function openSidebar() {
     sidebar.setAttribute('aria-hidden', 'false');
     if (overlay) overlay.hidden = false;
     if (toggle) toggle.setAttribute('aria-expanded', 'true');
+    pushOverlay(hideSidebar);
 }
 
+// Dismissed from the sidebar's own UI (X, backdrop): also drop the history
+// entry openSidebar pushed.
 function closeSidebar() {
+    hideSidebar();
+    popOverlay();
+}
+
+function hideSidebar() {
     const sidebar = document.getElementById('sidebar');
     const overlay = document.getElementById('sidebar-overlay');
     const toggle = document.getElementById('hamburger-toggle');
@@ -147,6 +156,18 @@ export function setupNav() {
     if (overlay) overlay.addEventListener('click', closeSidebar);
     if (signInButton) signInButton.addEventListener('click', signInWithGoogle);
     if (signOutButton) signOutButton.addEventListener('click', signOut);
+
+    // A page link followed from the open sidebar replaces the sidebar's own
+    // history entry, so Back from the new page lands on the previous page
+    // itself rather than on a step that just reopens nothing.
+    document.querySelectorAll('#sidebar a[href]').forEach((link) => {
+        link.addEventListener('click', (event) => {
+            if (!isOverlayEntryActive() || event.ctrlKey || event.metaKey || event.shiftKey || event.button !== 0) return;
+            event.preventDefault();
+            hideSidebar();
+            window.location.replace(link.href);
+        });
+    });
 
     updateNavLinks();
     window.addEventListener('comp-changed', () => {

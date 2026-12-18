@@ -22,6 +22,7 @@ import { getFavorites, addFavoriteUser, removeFavoriteUser, addFavoriteGuest, re
 import { computeActualStandings, computeUserPredictedStandings, computeOffsets } from './scoring.js';
 import { setupDrilldownModal, openDrilldown } from './drilldown.js';
 import { createAvatar } from './avatar.js';
+import { baseHistoryState } from './overlayHistory.js';
 
 const VIEW_STORAGE_KEY = 'leaderboardView';
 const VALID_VIEWS = ['live', 'table', 'breakdown', 'history'];
@@ -35,6 +36,23 @@ let currentComp = null;
 // leaderboard without another network round-trip - populated by
 // loadLeaderboard(), read by the favorite-toggle/re-render path.
 let session = null;
+
+// Back-button support: each view-tab switch and season pick pushes a history
+// entry carrying { view, season } (season undefined = the current one), and
+// Back re-applies whatever the restored entry holds. activeView/
+// requestedSeason are what's on screen now, to skip no-op restores.
+let activeView = null;
+let requestedSeason;
+
+function stateView() {
+    const view = window.history.state && window.history.state.view;
+    return VALID_VIEWS.includes(view) ? view : null;
+}
+
+function stateSeason() {
+    const season = window.history.state && window.history.state.season;
+    return typeof season === 'number' ? season : undefined;
+}
 
 function getSelectedView() {
     try {
@@ -52,6 +70,7 @@ function setSelectedView(view) {
     } catch (err) {
         // Not worth failing over - worst case the choice doesn't persist.
     }
+    activeView = view;
     document.getElementById('leaderboard-live').hidden = view !== 'live';
     document.getElementById('leaderboard-table').hidden = view !== 'table';
     document.getElementById('leaderboard-breakdown').hidden = view !== 'breakdown';
@@ -572,6 +591,7 @@ async function populateSeasonSelector(comp, selectedSeasonYear) {
 
 async function loadLeaderboard(comp, seasonYear) {
     currentComp = comp;
+    requestedSeason = seasonYear;
     session = null;
     destroyDrilldownChart();
     document.getElementById('leaderboard-gate').hidden = true;
@@ -690,24 +710,54 @@ async function loadLeaderboard(comp, seasonYear) {
 
 document.addEventListener('DOMContentLoaded', () => {
     wireCompButtons();
+    const initialView = stateView() || getSelectedView();
+    const restoreViewFromHistory = () => {
+        const view = stateView() || initialView;
+        if (view !== activeView) setSelectedView(view);
+    };
+
     window.addEventListener('comp-changed', (event) => {
         applySharedTheme(event.detail.comp);
+        if (event.detail.fromHistory) {
+            restoreViewFromHistory();
+            loadLeaderboard(event.detail.comp, stateSeason());
+            return;
+        }
         // Carry over whichever season was on screen rather than resetting to
         // this competition's current one - if it doesn't have a season by
         // that exact year, loadLeaderboard already falls back to its own
         // "no data recorded" gate rather than erroring.
-        loadLeaderboard(event.detail.comp, session ? session.seasonYear : undefined);
+        // Recorded on the entry compSelector just pushed, so Back/Forward
+        // to it restores this same season.
+        const carriedSeason = session ? session.seasonYear : undefined;
+        window.history.replaceState({ ...baseHistoryState(), season: carriedSeason }, '');
+        loadLeaderboard(event.detail.comp, carriedSeason);
+    });
+
+    // Back/Forward within the same competition: re-apply view and season.
+    window.addEventListener('history-restored', () => {
+        restoreViewFromHistory();
+        const season = stateSeason();
+        if (season !== requestedSeason) loadLeaderboard(currentComp, season);
     });
 
     document.querySelectorAll('.view-tab').forEach((tab) => {
-        tab.addEventListener('click', () => setSelectedView(tab.dataset.view));
+        tab.addEventListener('click', () => {
+            const view = tab.dataset.view;
+            if (view === activeView) return;
+            setSelectedView(view);
+            window.history.pushState({ ...baseHistoryState(), view }, '');
+        });
     });
-    setSelectedView(getSelectedView());
+    setSelectedView(initialView);
+    window.history.replaceState({ ...baseHistoryState(), view: initialView }, '');
 
     const seasonSelect = document.getElementById('season-select');
     if (seasonSelect) {
         seasonSelect.addEventListener('change', () => {
-            loadLeaderboard(currentComp, Number(seasonSelect.value));
+            const seasonYear = Number(seasonSelect.value);
+            window.history.pushState({ ...baseHistoryState(), season: seasonYear }, '');
+            loadLeaderboard(currentComp, seasonYear);
         });
     }
 
@@ -716,7 +766,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     const comp = syncUrlToSelectedComp();
     applySharedTheme(comp);
-    loadLeaderboard(comp);
+    loadLeaderboard(comp, stateSeason());
 
     // Sign-in redirects the whole page (a fresh DOMContentLoaded already
     // picks up the right user), but sign-out doesn't navigate anywhere - so

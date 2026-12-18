@@ -4,6 +4,8 @@
 // takes priority (so a shared link like /leaderboard?comp=uel always wins
 // on load), falling back to the last-used value in localStorage, and finally
 // to 'ucl'.
+import { closeOverlayForBack, baseHistoryState } from './overlayHistory.js';
+
 const STORAGE_KEY = 'selectedComp';
 const VALID_COMPS = ['ucl', 'uel', 'uecl'];
 
@@ -38,23 +40,59 @@ export function getSelectedComp() {
     return 'ucl';
 }
 
-// Updates localStorage + the current URL (without reloading) and notifies the
-// page that the competition changed, via a 'comp-changed' event.
-export function setSelectedComp(comp) {
-    if (!VALID_COMPS.includes(comp)) return;
+// The competition the page last announced via 'comp-changed' (or loaded
+// with) - lets the popstate handler tell a Back that changes competition
+// apart from one that only restores something else (view, season).
+let activeComp = null;
 
+function persistComp(comp) {
     try {
         localStorage.setItem(STORAGE_KEY, comp);
     } catch (err) {
         console.error('Failed to save selected competition:', err);
     }
+}
+
+// Updates localStorage + the current URL (without reloading) and notifies the
+// page that the competition changed, via a 'comp-changed' event. A real
+// change gets its own history entry, so Back returns to the previous
+// competition instead of leaving the page (or closing the installed app).
+export function setSelectedComp(comp) {
+    if (!VALID_COMPS.includes(comp)) return;
+
+    persistComp(comp);
 
     if (!isOAuthCallbackInProgress()) {
-        rewriteUrl(comp);
+        const url = new URL(window.location.href);
+        if (url.searchParams.get('comp') !== comp) {
+            url.searchParams.set('comp', comp);
+            url.hash = '';
+            window.history.pushState(baseHistoryState(), '', url);
+        } else {
+            rewriteUrl(comp);
+        }
     }
 
+    activeComp = comp;
     window.dispatchEvent(new CustomEvent('comp-changed', { detail: { comp } }));
 }
+
+// The one popstate listener for every page: an open overlay swallows the
+// Back press first; otherwise a different competition in the restored URL is
+// re-announced as 'comp-changed' (detail.fromHistory = true), and anything
+// else as 'history-restored', so pages can re-apply their own state
+// (e.g. the leaderboard's view/season) from history.state.
+window.addEventListener('popstate', () => {
+    if (closeOverlayForBack()) return;
+    const comp = getSelectedComp();
+    persistComp(comp);
+    if (comp !== activeComp) {
+        activeComp = comp;
+        window.dispatchEvent(new CustomEvent('comp-changed', { detail: { comp, fromHistory: true } }));
+    } else {
+        window.dispatchEvent(new CustomEvent('history-restored'));
+    }
+});
 
 // Resolves the competition to use on initial page load (URL, then
 // localStorage, then 'ucl') and makes sure the URL reflects it, even if the
@@ -64,6 +102,7 @@ export function syncUrlToSelectedComp() {
     if (!isOAuthCallbackInProgress()) {
         rewriteUrl(comp);
     }
+    activeComp = comp;
     return comp;
 }
 
@@ -81,7 +120,8 @@ function rewriteUrl(comp) {
     if (needsCompUpdate || needsHashCleanup) {
         url.searchParams.set('comp', comp);
         url.hash = '';
-        window.history.replaceState({}, '', url);
+        // Keep whatever state this entry already carries (view, season...).
+        window.history.replaceState(window.history.state, '', url);
     }
 }
 
