@@ -5,19 +5,20 @@
 // revealed or concluded) — no direct writes here at all.
 import { supabaseClient } from '../supabaseClient.js';
 
-// The current (non-concluded) season_year for a competition, plus the reveal
-// gate and season status. matches_cache is only ever populated for the
-// season sync_matches_and_reveal() currently fetches (whichever season
-// api/_lib/uefaMatches.js's getSeasonYear() resolves to), so picking the
-// lowest non-'concluded' competition_seasons row for this competition lands
-// on the same season without duplicating that September-rollover logic here.
+// The current season_year for a competition, plus the reveal gate and season
+// status. "Current" is whatever api/_lib/uefaMatches.js's getSeasonYear()
+// resolves to (rolls over each September) - and since only the sync creates
+// rows for that year (admin imports only ever add past seasons), it's simply
+// the newest competition_seasons row. Deliberately NOT filtered on status:
+// 'concluded' only means the league phase is over and its final table is
+// locked for scoring, which happens months before the season itself ends -
+// the season stays current until the September rollover creates the next one.
 export async function getCurrentCompetitionSeason(competition) {
     const { data, error } = await supabaseClient
         .from('competition_seasons')
         .select('season_year, reveal_unlocked, status')
         .eq('competition', competition)
-        .neq('status', 'concluded')
-        .order('season_year', { ascending: true })
+        .order('season_year', { ascending: false })
         .limit(1)
         .maybeSingle();
     if (error) throw error;

@@ -23,21 +23,30 @@ export function computeActualStandings(matchesCacheRows) {
     return computeStandings(finished.map((row) => toStandingsMatch(row, row.home_score, row.away_score)));
 }
 
-// One user's projected final standings: finished matches always use the real
-// score, unplayed matches use that user's saved prediction for that match if
-// they have one. A match the user never predicted is left out entirely
+// One user's projected final standings: every match uses that user's saved
+// prediction if they have one; a finished match they never saved a value for
+// uses the real score. An unplayed match the user never predicted is left out entirely
 // (same "excluded, not defaulted" convention as computeStandings() itself),
 // so that team just won't be scoreable against yet for this user.
 export function computeUserPredictedStandings(matchesCacheRows, predictionsByMatchId) {
     const matches = [];
     matchesCacheRows.forEach((row) => {
-        if (row.status === 'FINISHED') {
-            matches.push(toStandingsMatch(row, row.home_score, row.away_score));
+        // The user's own saved score always wins, finished or not - that's
+        // what gets frozen once the match finishes and what they're scored
+        // on. Replacing it with the real score made every live entry's
+        // predicted table converge on the actual one (all-zero offs) once
+        // the league phase ended.
+        const prediction = predictionsByMatchId.get(row.id);
+        if (prediction && prediction.predicted_home != null && prediction.predicted_away != null) {
+            matches.push(toStandingsMatch(row, prediction.predicted_home, prediction.predicted_away));
             return;
         }
-        const prediction = predictionsByMatchId.get(row.id);
-        if (!prediction) return;
-        matches.push(toStandingsMatch(row, prediction.predicted_home, prediction.predicted_away));
+        // Only a match that finished before the user ever saved a value for
+        // it (late entry) falls back to the real result - the "no penalty"
+        // rule for already-played games.
+        if (row.status === 'FINISHED') {
+            matches.push(toStandingsMatch(row, row.home_score, row.away_score));
+        }
     });
     return computeStandings(matches);
 }
